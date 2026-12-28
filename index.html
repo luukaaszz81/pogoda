@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pogoda LED</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font: 14px monospace; }
+  canvas { display: block; width: 100%; height: 100%; }
+  #pasek { position: fixed; top: 8px; left: 8px; right: 8px; z-index: 3; display: flex; gap: 6px; align-items: center; opacity: .3; transition: opacity .2s; }
+  #pasek:hover, #pasek:focus-within { opacity: 1; }
+  #pasek input, #pasek button { background: #111; color: #aaa; border: 1px solid #333; padding: 6px 10px; font: 14px monospace; }
+  #pasek button { cursor: pointer; }
+  #pasek button.akt { color: #ff7800; border-color: #ff7800; }
+  #suwak { position: fixed; left: 8%; right: 8%; bottom: 18px; z-index: 3; display: none; width: 84%; accent-color: #ff7800; }
+</style>
+</head>
+<body>
+<div id="pasek">
+  <input id="miasto" placeholder="Miasto" size="14">
+  <button id="szukaj">OK</button>
+  <button id="trPogoda" class="akt">POGODA</button>
+  <button id="trRadar">RADAR</button>
+</div>
+<canvas id="c"></canvas>
+<input id="suwak" type="range" min="0" max="0" value="0">
+
+<script>
+const COLS = 5, ROWS = 7;
+const FONT = {
+  ' ': [0,0,0,0,0,0,0],
+  '0': [14,17,19,21,25,17,14], '1': [4,12,4,4,4,4,14],
+  '2': [14,17,1,2,4,8,31],     '3': [31,2,4,2,1,17,14],
+  '4': [2,6,10,18,31,2,2],     '5': [31,16,30,1,1,17,14],
+  '6': [6,8,16,30,17,17,14],   '7': [31,1,2,4,8,8,8],
+  '8': [14,17,17,14,17,17,14], '9': [14,17,17,15,1,2,12],
+  '-': [0,0,0,31,0,0,0],       '+': [0,4,4,31,4,4,0],
+  '.': [0,0,0,0,0,12,12],      '%': [24,25,2,4,8,19,3],
+  '°': [6,9,9,6,0,0,0],       '/': [1,1,2,4,8,16,16],
+  ':': [0,12,12,0,12,12,0],
+  'A': [14,17,17,31,17,17,17], 'B': [30,17,17,30,17,17,30],
+  'C': [14,17,16,16,16,17,14], 'D': [30,17,17,17,17,17,30],
+  'E': [31,16,16,30,16,16,31], 'F': [31,16,16,30,16,16,16],
+  'G': [14,17,16,23,17,17,15], 'H': [17,17,17,31,17,17,17],
+  'I': [14,4,4,4,4,4,14],      'J': [7,2,2,2,2,18,12],
+  'K': [17,18,20,24,20,18,17], 'L': [16,16,16,16,16,16,31],
+  'M': [17,27,21,21,17,17,17], 'N': [17,25,21,19,17,17,17],
+  'O': [14,17,17,17,17,17,14], 'P': [30,17,17,30,16,16,16],
+  'Q': [14,17,17,17,21,18,13], 'R': [30,17,17,30,20,18,17],
+  'S': [15,16,16,14,1,1,30],   'T': [31,4,4,4,4,4,4],
+  'U': [17,17,17,17,17,17,14], 'V': [17,17,17,17,17,10,4],
+  'W': [17,17,17,21,21,27,17], 'X': [17,17,10,4,10,17,17],
+  'Y': [17,17,10,4,4,4,4],     'Z': [31,1,2,4,8,16,31]
+};
+const BEZ = { 'Ą':'A','Ć':'C','Ę':'E','Ł':'L','Ń':'N','Ó':'O','Ś':'S','Ź':'Z','Ż':'Z' };
+const norm = t => String(t).toUpperCase().split('').map(c => BEZ[c] || c).join('');
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W = 0, H = 0;
+
+function rozmiar() {
+  const dpr = window.devicePixelRatio || 1;
+  W = innerWidth; H = innerHeight;
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function przygas(c) { return `rgb(${c[0]*0.1|0},${c[1]*0.1|0},${c[2]*0.1|0})`; }
+const rgb = c => `rgb(${c[0]},${c[1]},${c[2]})`;
+
+// tekst z kropek; zwraca szerokość
+function tekstSzer(t, krok) { return t.length * (COLS + 1) * krok; }
+function tekst(t, x, y, krok, kolor) {
+  t = norm(t);
+  const r = krok * 0.36;
+  for (const ch of t) {
+    const w = FONT[ch] || FONT[' '];
+    for (let rz = 0; rz < ROWS; rz++) for (let k = 0; k < COLS; k++) {
+      const on = (w[rz] >> (COLS - 1 - k)) & 1;
+      ctx.fillStyle = on ? rgb(kolor) : przygas(kolor);
+      ctx.beginPath();
+      ctx.arc(x + k * krok + krok / 2, y + rz * krok + krok / 2, on ? r : r * 0.6, 0, 6.2832);
+      ctx.fill();
+    }
+    x += (COLS + 1) * krok;
+  }
+}
+// tekst o zadanej wysokości pikselowej, opcjonalnie środkowany w pasie [x0, x0+szer]
+function tekstWys(t, x0, szer, y, wys, kolor, maxSzer) {
+  let krok = wys / ROWS;
+  const lim = maxSzer || szer;
+  const s = tekstSzer(norm(t), krok);
+  if (s > lim) krok *= lim / s;
+  const sz = tekstSzer(norm(t), krok);
+  tekst(t, x0 + (szer - sz) / 2, y, krok, kolor);
+}
+
+/* ---------- IKONY 12x12 ---------- */
+const S = (...rzedy) => rzedy;
+const IKONY = {
+  slonce: S('............','.....##.....','..#..##..#..','...#....#...','......##....','.##.#....#.#','.##.#....#.#','......##....','...#....#...','..#..##..#..','.....##.....','............'),
+  chmura: S('............','............','....####....','...######...','..########..','.##########.','############','############','.##########.','............','............','............'),
+  mgla:   S('............','............','..########..','............','.##########.','............','..########..','............','.##########.','............','..########..','............'),
+  deszcz: S('....####....','..########..','.##########.','############','.##########.','............','.#..#..#..#.','............','..#..#..#..#','............','.#..#..#..#.','............'),
+  snieg:  S('....####....','..########..','.##########.','############','.##########.','............','..#..#..#...','.###.###.###','..#..#..#...','.....#..#...','..#..#..#...','............'),
+  burza:  S('....####....','..########..','.##########.','############','.##########.','.....##.....','....##......','...####.....','.....##.....','....##......','...#........','............')
+};
+function rodzajIkony(kod) {
+  if (kod === 0) return 'slonce';
+  if (kod === 1 || kod === 2) return 'slonce';
+  if (kod === 3) return 'chmura';
+  if (kod === 45 || kod === 48) return 'mgla';
+  if ((kod >= 51 && kod <= 67) || (kod >= 80 && kod <= 82)) return 'deszcz';
+  if ((kod >= 71 && kod <= 77) || (kod >= 85 && kod <= 86)) return 'snieg';
+  if (kod >= 95) return 'burza';
+  return 'chmura';
+}
+function kolorIkony(rodzaj) {
+  return { slonce: [255,140,0], chmura: [170,180,190], mgla: [120,130,140], deszcz: [90,170,255], snieg: [225,235,245], burza: [255,200,0] }[rodzaj];
+}
+function ikona(rodzaj, x, y, rozm, t) {
+  const siatka = IKONY[rodzaj], kol = kolorIkony(rodzaj);
+  const krok = rozm / 12, r = krok * 0.38;
+  for (let rz = 0; rz < 12; rz++) for (let k = 0; k < 12; k++) {
+    let on = siatka[rz][k] === '#';
+    // ruch: deszcz i śnieg przesuwają się w dół w dolnej części ikony
+    if ((rodzaj === 'deszcz' || rodzaj === 'snieg') && rz >= 5) {
+      const przes = Math.floor(t / 250) % 4;
+      const zr = 5 + ((rz - 5 + przes) % 7);
+      on = siatka[zr] && siatka[zr][k] === '#';
+    }
+    // burza: błyskawica miga
+    if (rodzaj === 'burza' && rz >= 5) on = on && (Math.floor(t / 400) % 3 !== 0);
+    // słońce: promienie lekko pulsują
+    let kolor = kol;
+    if (rodzaj === 'slonce') { const p = 0.75 + 0.25 * Math.sin(t / 500); kolor = kol.map(v => v * p | 0); }
+    ctx.fillStyle = on ? rgb(kolor) : przygas(kol);
+    ctx.beginPath();
+    ctx.arc(x + k * krok + krok / 2, y + rz * krok + krok / 2, on ? r : r * 0.55, 0, 6.2832);
+    ctx.fill();
+  }
+}
+
+/* ---------- DANE ---------- */
+let miejsce = null;   // {nazwa, lat, lon}
+let pogoda = null;    // odpowiedź Open-Meteo
+let tryb = 'pogoda';
+
+function opisPogody(kod) {
+  if (kod === 0) return 'BEZCHMURNIE';
+  if (kod === 1 || kod === 2) return 'PRZEJASNIENIA';
+  if (kod === 3) return 'ZACHMURZENIE';
+  if (kod === 45 || kod === 48) return 'MGLA';
+  if (kod >= 51 && kod <= 57) return 'MZAWKA';
+  if (kod >= 61 && kod <= 67) return 'DESZCZ';
+  if (kod >= 71 && kod <= 77) return 'SNIEG';
+  if (kod >= 80 && kod <= 82) return 'PRZELOTNY DESZCZ';
+  if (kod >= 85 && kod <= 86) return 'PRZELOTNY SNIEG';
+  if (kod >= 95) return 'BURZA';
+  return 'BRAK OPISU';
+}
+const DNI = ['ND','PN','WT','SR','CZ','PT','SO'];
+
+async function znajdz(nazwa) {
+  const u = 'https://geocoding-api.open-meteo.com/v1/search?count=1&language=pl&name=' + encodeURIComponent(nazwa);
+  const d = await (await fetch(u)).json();
+  if (!d.results || !d.results.length) throw new Error('brak');
+  const w = d.results[0];
+  return { nazwa: w.name, lat: w.latitude, lon: w.longitude };
+}
+async function pobierzPogode() {
+  const u = 'https://api.open-meteo.com/v1/forecast?latitude=' + miejsce.lat + '&longitude=' + miejsce.lon +
+    '&current=temperature_2m,weather_code,wind_speed_10m' +
+    '&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=6&timezone=auto';
+  pogoda = await (await fetch(u)).json();
+}
+async function wybierz(nazwa) {
+  pogoda = null; komunikat = 'SZUKAM...';
+  try {
+    miejsce = await znajdz(nazwa);
+    localStorage.setItem('miasto', nazwa);
+    await pobierzPogode();
+    komunikat = '';
+  } catch (e) { miejsce = null; komunikat = 'NIE ZNALEZIONO'; }
+}
+let komunikat = '';
+
+/* ---------- EKRAN POGODA ---------- */
+function ekranPogoda(t) {
+  if (!pogoda || !miejsce) {
+    tekstWys(komunikat || '...', 0, W, H / 2 - 30, 60, [255,255,255]);
+    return;
+  }
+  const cur = pogoda.current;
+  const kod = cur.weather_code;
+  const temp = Math.round(cur.temperature_2m);
+  const marg = H * 0.1;
+  const gora = H * 0.62;           // górna część: ikona + temperatura
+  const isz = Math.min(gora - marg, W * 0.32);
+  ikona(rodzajIkony(kod), W * 0.08, marg + (gora - marg - isz) / 2, isz, t);
+
+  const tx = W * 0.08 + isz + W * 0.04;
+  const tszer = W - tx - W * 0.06;
+  const znak = temp > 0 ? '+' : '';
+  tekstWys(znak + temp + '°', tx, tszer, marg, gora * 0.42, [255,255,255], tszer);
+  tekstWys(miejsce.nazwa, tx, tszer, marg + gora * 0.46, gora * 0.14, [170,210,225], tszer);
+  tekstWys(opisPogody(kod), tx, tszer, marg + gora * 0.64, gora * 0.09, [255,120,0], tszer);
+  tekstWys('WIATR ' + Math.round(cur.wind_speed_10m) + ' KM/H', tx, tszer, marg + gora * 0.78, gora * 0.09, [120,120,120], tszer);
+
+  // kropkowana linia
+  ctx.fillStyle = '#222';
+  for (let x = W * 0.05; x < W * 0.95; x += 8) { ctx.beginPath(); ctx.arc(x, H * 0.70, 1.5, 0, 6.2832); ctx.fill(); }
+
+  // prognoza: kolejne dni w rzędzie
+  const dni = pogoda.daily;
+  const n = 5;
+  const kol = W * 0.9 / n;
+  for (let i = 1; i <= n; i++) {
+    const x = W * 0.05 + (i - 1) * kol;
+    const d = new Date(dni.time[i] + 'T12:00:00');
+    const wys = H * 0.28;
+    tekstWys(DNI[d.getDay()], x, kol, H * 0.73, wys * 0.2, [170,210,225], kol * 0.5);
+    const isz2 = Math.min(kol * 0.5, wys * 0.45);
+    ikona(rodzajIkony(dni.weather_code[i]), x + (kol - isz2) / 2, H * 0.73 + wys * 0.27, isz2, t);
+    const mx = Math.round(dni.temperature_2m_max[i]), mn = Math.round(dni.temperature_2m_min[i]);
+    tekstWys(mx + '°/' + mn + '°', x, kol, H * 0.73 + wys * 0.78, wys * 0.18, [255,255,255], kol * 0.9);
+  }
+}
+
+/* ---------- EKRAN RADAR ---------- */
+let radar = { klatki: [], host: '', obrazy: {}, ind: 0, mapaKafle: {} };
+const Z = 6;   // zoom kafli
+
+async function pobierzRadar() {
+  try {
+    const d = await (await fetch('https://api.rainviewer.com/public/weather-maps.json')).json();
+    radar.host = d.host;
+    radar.klatki = [...(d.radar.past || []), ...(d.radar.nowcast || [])];
+    radar.ind = Math.max(0, (d.radar.past || []).length - 1);
+    const s = document.getElementById('suwak');
+    s.max = radar.klatki.length - 1; s.value = radar.ind;
+    radar.obrazy = {};
+  } catch (e) { radar.klatki = []; }
+}
+
+function lonDoX(lon, z) { return (lon + 180) / 360 * Math.pow(2, z); }
+function latDoY(lat, z) {
+  const r = lat * Math.PI / 180;
+  return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * Math.pow(2, z);
+}
+
+function kafel(url) {
+  if (!radar.mapaKafle[url]) {
+    const im = new Image(); im.crossOrigin = 'anonymous'; im.src = url;
+    radar.mapaKafle[url] = im;
+  }
+  return radar.mapaKafle[url];
+}
+
+function ekranRadar(t) {
+  if (!radar.klatki.length) { tekstWys('BRAK RADARU', 0, W, H / 2 - 30, 60, [255,255,255]); return; }
+  // obszar: Polska i okolice, środek ok. 52N 19E
+  const cLat = 52, cLon = 19;
+  const kaflaPx = Math.min(W, H) * 0.9 / 3.2;      // rozmiar jednego kafla na ekranie
+  const cx = lonDoX(cLon, Z), cy = latDoY(cLat, Z);
+  const x0 = Math.floor(cx - 2.2), x1 = Math.floor(cx + 2.2);
+  const y0 = Math.floor(cy - 2), y1 = Math.floor(cy + 2);
+  const kl = radar.klatki[radar.ind];
+
+  // przytemnione tało mapy (kafle CARTO dark)
+  ctx.globalAlpha = 0.55;
+  for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+    const im = kafel('https://a.basemaps.cartocdn.com/dark_nolabels/' + Z + '/' + tx + '/' + ty + '.png');
+    const px = W / 2 + (tx - cx) * kaflaPx, py = H / 2 + (ty - cy) * kaflaPx;
+    if (im.complete && im.naturalWidth) ctx.drawImage(im, px, py, kaflaPx + 1, kaflaPx + 1);
+  }
+  ctx.globalAlpha = 1;
+  // opady
+  for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+    const im = kafel(radar.host + kl.path + '/256/' + Z + '/' + tx + '/' + ty + '/2/1_1.png');
+    const px = W / 2 + (tx - cx) * kaflaPx, py = H / 2 + (ty - cy) * kaflaPx;
+    if (im.complete && im.naturalWidth) ctx.drawImage(im, px, py, kaflaPx + 1, kaflaPx + 1);
+  }
+  // pinezka wybranej miejscowości
+  if (miejsce) {
+    const px = W / 2 + (lonDoX(miejsce.lon, Z) - cx) * kaflaPx, py = H / 2 + (latDoY(miejsce.lat, Z) - cy) * kaflaPx;
+    ctx.fillStyle = (Math.floor(t / 500) % 2) ? '#fff' : '#ff7800';
+    ctx.beginPath(); ctx.arc(px, py, 5, 0, 6.2832); ctx.fill();
+  }
+  // godzina klatki
+  const dt = new Date(kl.time * 1000);
+  const gg = String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0');
+  const prog = kl.time * 1000 > Date.now() + 60000 ? ' PROGNOZA' : '';
+  tekstWys(gg + prog, 0, W, H * 0.08, H * 0.07, [255,120,0], W * 0.8);
+}
+
+/* ---------- PĘTLA ---------- */
+function klatka(t) {
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  if (tryb === 'pogoda') ekranPogoda(t); else ekranRadar(t);
+  requestAnimationFrame(klatka);
+}
+
+function ustawTryb(nowy) {
+  tryb = nowy;
+  document.getElementById('trPogoda').classList.toggle('akt', nowy === 'pogoda');
+  document.getElementById('trRadar').classList.toggle('akt', nowy === 'radar');
+  document.getElementById('suwak').style.display = nowy === 'radar' ? 'block' : 'none';
+  if (nowy === 'radar') pobierzRadar();
+}
+
+document.getElementById('trPogoda').onclick = () => ustawTryb('pogoda');
+document.getElementById('trRadar').onclick = () => ustawTryb('radar');
+document.getElementById('suwak').oninput = e => { radar.ind = +e.target.value; };
+document.getElementById('szukaj').onclick = () => {
+  const n = document.getElementById('miasto').value.trim(); if (n) wybierz(n);
+};
+document.getElementById('miasto').addEventListener('keydown', e => {
+  if (e.key === 'Enter') document.getElementById('szukaj').click();
+  e.stopPropagation();
+});
+addEventListener('keydown', e => {
+  if (e.code === 'Space') { e.preventDefault(); ustawTryb(tryb === 'pogoda' ? 'radar' : 'pogoda'); }
+});
+addEventListener('resize', rozmiar);
+
+rozmiar();
+const zapisane = localStorage.getItem('miasto') || 'Kraków';
+document.getElementById('miasto').value = zapisane;
+wybierz(zapisane);
+setInterval(() => { if (miejsce) pobierzPogode(); }, 15 * 60 * 1000);
+setInterval(() => { if (tryb === 'radar') pobierzRadar(); }, 10 * 60 * 1000);
+requestAnimationFrame(klatka);
+</script>
+</body>
+</html>
