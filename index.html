@@ -326,9 +326,37 @@ addEventListener('keydown', e => {
 addEventListener('resize', rozmiar);
 
 rozmiar();
-const zapisane = localStorage.getItem('miasto') || 'Kraków';
-document.getElementById('miasto').value = zapisane;
-wybierz(zapisane);
+async function startZLokalizacji() {
+  const pole = document.getElementById('miasto');
+  const zapisane = localStorage.getItem('miasto');
+
+  const zwyklyStart = () => {
+    const m = zapisane || 'Gdynia';
+    pole.value = m;
+    wybierz(m);
+  };
+
+  if (!navigator.geolocation) { zwyklyStart(); return; }
+
+  komunikat = 'LOKALIZACJA...';
+  navigator.geolocation.getCurrentPosition(async poz => {
+    try {
+      const lat = poz.coords.latitude, lon = poz.coords.longitude;
+      let nazwa = 'TWOJA LOKALIZACJA';
+      try {
+        const u = 'https://api.bigdatacloud.net/data/reverse-geocode-client?localityLanguage=pl&latitude=' + lat + '&longitude=' + lon;
+        const d = await (await fetch(u)).json();
+        nazwa = d.city || d.locality || d.principalSubdivision || nazwa;
+      } catch (e) {}
+      miejsce = { nazwa: nazwa, lat: lat, lon: lon };
+      pole.value = nazwa;
+      await pobierzPogode();
+      komunikat = '';
+    } catch (e) { zwyklyStart(); }
+  }, () => zwyklyStart(), { timeout: 10000, maximumAge: 600000 });
+}
+
+startZLokalizacji();
 setInterval(() => { if (miejsce) pobierzPogode(); }, 15 * 60 * 1000);
 setInterval(() => { if (tryb === 'radar') pobierzRadar(); }, 10 * 60 * 1000);
 requestAnimationFrame(klatka);
