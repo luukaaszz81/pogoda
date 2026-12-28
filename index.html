@@ -13,6 +13,10 @@
   #pasek button { cursor: pointer; }
   #pasek button.akt { color: #ff7800; border-color: #ff7800; }
   #suwak { position: fixed; left: 8%; right: 8%; bottom: 18px; z-index: 3; display: none; width: 84%; accent-color: #ff7800; }
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  #mapa { position: fixed; inset: 0; z-index: 1; display: none; background: #000; }
+.leaflet-tile-pane { filter: brightness(0.7); }
 </style>
 </head>
 <body>
@@ -23,6 +27,7 @@
   <button id="trRadar">RADAR</button>
 </div>
 <canvas id="c"></canvas>
+  <div id="mapa"></div>
 <input id="suwak" type="range" min="0" max="0" value="0">
 
 <script>
@@ -258,41 +263,40 @@ function kafel(url) {
   return radar.mapaKafle[url];
 }
 
+let lMapa = null, lRadar = null, lPinezka = null, lPokazanyKlucz = '';
+
 function ekranRadar(t) {
   if (!radar.klatki.length) { tekstWys('BRAK RADARU', 0, W, H / 2 - 30, 60, [255,255,255]); return; }
-  // obszar: Polska i okolice, środek ok. 52N 19E
-  const cLat = 52, cLon = 19;
-  const kaflaPx = Math.min(W, H) * 0.9 / 3.2;      // rozmiar jednego kafla na ekranie
-  const cx = lonDoX(cLon, Z), cy = latDoY(cLat, Z);
-  const x0 = Math.floor(cx - 2.2), x1 = Math.floor(cx + 2.2);
-  const y0 = Math.floor(cy - 2), y1 = Math.floor(cy + 2);
-  const kl = radar.klatki[radar.ind];
 
-  // przytemnione tało mapy (kafle CARTO dark)
-  ctx.globalAlpha = 0.55;
-  for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
-    const im = kafel('https://a.basemaps.cartocdn.com/dark_nolabels/' + Z + '/' + tx + '/' + ty + '.png');
-    const px = W / 2 + (tx - cx) * kaflaPx, py = H / 2 + (ty - cy) * kaflaPx;
-    if (im.complete && im.naturalWidth) ctx.drawImage(im, px, py, kaflaPx + 1, kaflaPx + 1);
+  const div = document.getElementById('mapa');
+  if (!lMapa) {
+    lMapa = L.map('mapa', { zoomControl: true, attributionControl: true }).setView([52, 19], 6);
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+      maxZoom: 10,
+      attribution: '© OpenStreetMap, © CARTO | radar RainViewer'
+    }).addTo(lMapa);
   }
-  ctx.globalAlpha = 1;
-  // opady
-  for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
-    const im = kafel(radar.host + kl.path + '/256/' + Z + '/' + tx + '/' + ty + '/2/1_1.png');
-    const px = W / 2 + (tx - cx) * kaflaPx, py = H / 2 + (ty - cy) * kaflaPx;
-    if (im.complete && im.naturalWidth) ctx.drawImage(im, px, py, kaflaPx + 1, kaflaPx + 1);
+  div.style.display = 'block';
+
+  const kl = radar.klatki[radar.ind];
+  if (kl.path !== lPokazanyKlucz) {
+    lPokazanyKlucz = kl.path;
+    if (lRadar) lMapa.removeLayer(lRadar);
+    lRadar = L.tileLayer(radar.host + kl.path + '/256/{z}/{x}/{y}/2/1_1.png', { opacity: 0.75, maxNativeZoom: 7, maxZoom: 10 });
+    lRadar.addTo(lMapa);
   }
-  // pinezka wybranej miejscowości
+
   if (miejsce) {
-    const px = W / 2 + (lonDoX(miejsce.lon, Z) - cx) * kaflaPx, py = H / 2 + (latDoY(miejsce.lat, Z) - cy) * kaflaPx;
-    ctx.fillStyle = (Math.floor(t / 500) % 2) ? '#fff' : '#ff7800';
-    ctx.beginPath(); ctx.arc(px, py, 5, 0, 6.2832); ctx.fill();
+    if (!lPinezka) lPinezka = L.circleMarker([miejsce.lat, miejsce.lon], { radius: 6, color: '#ff7800', fillColor: '#fff', fillOpacity: 1 }).addTo(lMapa);
+    else lPinezka.setLatLng([miejsce.lat, miejsce.lon]);
   }
-  // godzina klatki
+
+  // godzina klatki na tle mapy
+  ctx.clearRect(0, 0, W, H);
   const dt = new Date(kl.time * 1000);
   const gg = String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0');
   const prog = kl.time * 1000 > Date.now() + 60000 ? ' PROGNOZA' : '';
-  tekstWys(gg + prog, 0, W, H * 0.08, H * 0.07, [255,120,0], W * 0.8);
+  tekstWys(gg + prog, 0, W, H * 0.08, H * 0.07, [255,120,0], W * 0.6);
 }
 
 /* ---------- PĘTLA ---------- */
@@ -303,6 +307,7 @@ function klatka(t) {
 }
 
 function ustawTryb(nowy) {
+  document.getElementById('mapa').style.display = nowy === 'radar' ? 'block' : 'none';
   tryb = nowy;
   document.getElementById('trPogoda').classList.toggle('akt', nowy === 'pogoda');
   document.getElementById('trRadar').classList.toggle('akt', nowy === 'radar');
